@@ -4,6 +4,7 @@ import { dirname } from "path";
 import { acquireFileLock, getFileOwner } from "./file-lock.js";
 import { AttachmentBuilder } from "discord.js";
 import { readChannelMessages, searchChannelMessages } from "../discord/history.js";
+import { searchArchive, formatArchiveStats } from "../discord/archive.js";
 import { readCredentials } from "./credentials.js";
 import { reviewCommand } from "./command-review.js";
 import { addTask, listTasks, updateTask, deleteTask } from "./task-queue.js";
@@ -133,6 +134,24 @@ export const toolSchemas = [
         around: { type: "string", description: "Messages around this point — a message ID or ISO date." },
         author: { type: "string", description: "Filter to an author (id or name substring)." },
         contains: { type: "string", description: "Filter to messages whose text contains this." },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "search_chat_archive",
+    description: "Search your PERMANENT local chat archive (every Discord message ever seen, SQLite + full-text index). ALWAYS use this FIRST when a question is about a person, a name, a past decision, 'what did X say about Y', or anything that might be older than the live context window. It is instant and complete, unlike search_discord_messages which re-pages the Discord API. Pass context to see surrounding messages. Omit query and pass only author to get that person's recent messages; pass stats=true for archive coverage.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words to look for. Full-text indexed, falls back to substring matching." },
+        author: { type: "string", description: "Restrict to an author (id or display-name substring)." },
+        channel_id: { type: "string", description: "Restrict to one channel. Omit to search ALL channels." },
+        after: { type: "string", description: "Only messages after this ISO date or message id." },
+        before: { type: "string", description: "Only messages before this ISO date or message id." },
+        limit: { type: "number", description: "Max matches (default 40, max 300)." },
+        context: { type: "number", description: "Include N messages either side of each hit (0-5, default 0)." },
+        stats: { type: "boolean", description: "Return archive coverage (per-channel counts and date ranges) instead of searching." },
       },
       required: [],
     },
@@ -376,6 +395,11 @@ export const toolSchemas = [
   },
 ];
 
+// The archive tool only exists where the archive is switched on.
+if (!config.archive.enabled) {
+  toolSchemas.splice(toolSchemas.findIndex((t) => t.name === "search_chat_archive"), 1);
+}
+
 // Voice tools are only offered when the voice feature is enabled.
 if (!(config.features && config.features.voice)) {
   for (let i = toolSchemas.length - 1; i >= 0; i--) {
@@ -562,6 +586,15 @@ export function executeTool(name, input, discordClient, callerAgent) {
       return readChannelMessages(chan, Math.min(input.limit || 25, 100), {
         before: input.before, after: input.after, around: input.around,
         author: input.author, contains: input.contains,
+      });
+    }
+    case "search_chat_archive": {
+      if (input.stats) return formatArchiveStats();
+      return searchArchive({
+        query: input.query, author: input.author,
+        channel_id: input.channel_id,
+        before: input.before, after: input.after,
+        limit: input.limit, context: input.context,
       });
     }
     case "search_discord_messages": {

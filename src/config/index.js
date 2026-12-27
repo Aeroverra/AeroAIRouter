@@ -69,6 +69,7 @@ const defaults = {
   mcp: { servers: [] }, // direct MCP servers: [{ name, transport, command, args, env, enabled, trust }]
   review: { policy: "allow", dangerPatterns: [], allowReviewerOverride: false },
   features: { voice: false },
+  archive: { enabled: false }, // permanent local copy of every message (SQLite, Node 22.13+)
   voice: { channelId: "", whisperPath: "", edgeTtsPath: "", ttsCacheDir: "/tmp/aeroairouter-tts" },
   update: { enabled: false, branch: "main", intervalMinutes: 60, intervalHours: 24, channelId: "" },
   integrations: {
@@ -175,6 +176,7 @@ const config = {
   mcp: merged.mcp,
   review: merged.review,
   features: merged.features,
+  archive: merged.archive,
   voice: merged.voice,
   update: merged.update,
   integrations: merged.integrations,

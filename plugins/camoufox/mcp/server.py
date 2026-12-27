@@ -15,6 +15,103 @@ import os, sys, json, re, time
 HEADLESS = os.environ.get("CAMOUFOX_HEADLESS", "1") != "0"
 WAIT_MS = int(os.environ.get("CAMOUFOX_WAIT_MS", "3500") or 3500)
 MAXLEN = int(os.environ.get("CAMOUFOX_MAXLEN", "20000") or 20000)
+# Session persistence: a real on-disk Firefox profile, so cookies/localStorage
+# (i.e. logins) survive a browser_close AND a bot restart.
+PROFILE_DIR = (os.environ.get("CAMOUFOX_PROFILE_DIR", "") or "").strip()
+# Egress: "host:port", "http://host:port", or "socks5://user:pass@host:port".
+PROXY_URL = (os.environ.get("CAMOUFOX_PROXY", "") or "").strip()
+# geoip=True makes Camoufox derive locale/timezone/lat-long FROM the exit IP,
+# which is the whole point of using a residential proxy. Default on when proxied.
+GEOIP = (os.environ.get("CAMOUFOX_GEOIP", "") or "").strip().lower()
+# geoip picks a random locale valid for the exit country (it gave es-US for a South
+# Carolina DSL line, which is a needlessly odd fingerprint). Pin it instead.
+LOCALE = (os.environ.get("CAMOUFOX_LOCALE", "") or "").strip()
+# FINGERPRINT PIN. Without this, BrowserForge rolls a NEW device (UA, platform,
+# screen, fonts) on EVERY launch, so one stable sessionid would arrive from a
+# browser that reshapes itself constantly — a louder flag than any datacenter IP.
+# CAMOUFOX_OS: windows|macos|linux. CAMOUFOX_UA: exact navigator.userAgent.
+# CAMOUFOX_SCREEN: "WxH" (e.g. 1920x1080). CAMOUFOX_FP_SEED: any string; same
+# seed => same generated fingerprint across restarts.
+FP_OS = (os.environ.get("CAMOUFOX_OS", "") or "").strip().lower()
+FP_UA = (os.environ.get("CAMOUFOX_UA", "") or "").strip()
+FP_SCREEN = (os.environ.get("CAMOUFOX_SCREEN", "") or "").strip().lower()
+FP_SEED = (os.environ.get("CAMOUFOX_FP_SEED", "") or "").strip()
+
+
+def _screen_wh():
+    m = re.match(r"^(\d{3,5})\s*[x*]\s*(\d{3,5})$", FP_SCREEN)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def _fingerprint_opts(opts):
+    """Pin the device so it is IDENTICAL on every launch."""
+    if FP_OS in ("windows", "macos", "linux"):
+        opts["os"] = FP_OS
+    cfg = {}
+    wh = _screen_wh()
+    if wh:
+        w, h = wh
+        opts["window"] = (w, h)
+        cfg.update({"screen.width": w, "screen.height": h,
+                    "screen.availWidth": w, "screen.availHeight": h,
+                    "window.outerWidth": w, "window.outerHeight": h})
+    if FP_UA:
+        cfg["navigator.userAgent"] = FP_UA
+        low = FP_UA.lower()
+        if "windows" in low:
+            cfg["navigator.platform"] = "Win32"
+            cfg.setdefault("navigator.oscpu", "Windows NT 10.0; Win64; x64")
+        elif "mac os" in low or "macintosh" in low:
+            cfg["navigator.platform"] = "MacIntel"
+        elif "linux" in low or "x11" in low:
+            cfg["navigator.platform"] = "Linux x86_64"
+    if FP_SEED:
+        # deterministic fingerprint generation across restarts
+        import random as _r
+        _r.seed(FP_SEED)
+    if cfg:
+        opts["config"] = cfg
+        # Camoufox refuses raw property overrides without this ack.
+        opts["i_know_what_im_doing"] = True
+    return opts
+
+
+def _reachable(host, port, timeout=3.0):
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def _proxy_opt():
+    """Parse CAMOUFOX_PROXY into Playwright's proxy dict, or None.
+
+    Falls back to a DIRECT connection if the proxy is unreachable, so a proxy
+    that lives on a home DSL line can never take the whole browser down.
+    """
+    if not PROXY_URL:
+        return None
+    u = PROXY_URL
+    if "://" not in u:
+        u = "http://" + u
+    from urllib.parse import urlparse
+    pr = urlparse(u)
+    if not pr.hostname:
+        return None
+    port = pr.port or (1080 if pr.scheme.startswith("socks") else 8080)
+    if not _reachable(pr.hostname, port):
+        sys.stderr.write("camoufox: proxy %s:%d unreachable, going direct\n" % (pr.hostname, port))
+        return None
+    opt = {"server": "%s://%s%s" % (pr.scheme, pr.hostname, ":%d" % pr.port if pr.port else "")}
+    if pr.username:
+        opt["username"] = pr.username
+    if pr.password:
+        opt["password"] = pr.password
+    return opt
 
 S = {"cm": None, "browser": None, "pages": [], "active": 0, "console": [], "network": []}
 
@@ -50,11 +147,35 @@ def _wire(page):
 def ensure_page():
     if S["browser"] is None:
         from camoufox.sync_api import Camoufox
-        cm = Camoufox(headless=HEADLESS)
+        opts = {"headless": HEADLESS}
+        prox = _proxy_opt()
+        if prox:
+            opts["proxy"] = prox
+            # match fingerprint locale/timezone to the exit IP unless told otherwise
+            opts["geoip"] = GEOIP not in ("0", "false", "off", "no")
+        elif GEOIP in ("1", "true", "on", "yes"):
+            opts["geoip"] = True
+        if LOCALE:
+            opts["locale"] = LOCALE
+        elif prox:
+            opts["locale"] = "en-US"
+        _fingerprint_opts(opts)
+        if PROFILE_DIR:
+            os.makedirs(PROFILE_DIR, exist_ok=True)
+            opts["persistent_context"] = True
+            opts["user_data_dir"] = PROFILE_DIR
+        cm = Camoufox(**opts)
         browser = cm.__enter__()
         S["cm"] = cm
         S["browser"] = browser
-        S["pages"] = [_wire(browser.new_page())]
+        # A persistent context comes back with its own page already open; reuse it
+        # instead of stacking a second blank tab on every launch.
+        existing = []
+        try:
+            existing = list(getattr(browser, "pages", []) or [])
+        except Exception:
+            existing = []
+        S["pages"] = [_wire(p) for p in existing] or [_wire(browser.new_page())]
         S["active"] = 0
     if not S["pages"]:
         S["pages"] = [_wire(S["browser"].new_page())]

@@ -55,7 +55,7 @@ async function runAgent(t) {
   const fakeAuthor = { id: config.discord.ownerId, displayName: "Task: " + t.name, username: "task" };
   // handleMessage returns the reply text (does not auto-send). The task prompt can
   // instruct the model to return nothing when there's nothing to report.
-  const result = await handleMessage(t.body, config.discord.ownerId, channel, fakeAuthor, null);
+  const result = await handleMessage(t.body, config.discord.ownerId, channel, fakeAuthor, null, [], { silent: !t.postOutput });
   const text = (result || "").trim();
   appendTaskLog(t.id, text || "(no message)");
   if (text && t.postOutput) await postToChannel(t.channelId, text);

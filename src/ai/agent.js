@@ -806,7 +806,7 @@ async function runToolLoop(client, messages, tools, systemBlocks, model, channel
   }
 }
 
-function sendBgResult(channel, history, taskKey, result) {
+function sendBgResult(channel, history, taskKey, result, silent = false) {
   const idx = history.findLastIndex((h) => h.role === "assistant" && typeof h.content === "string" && h.content.includes(taskKey));
   const finalText = result.text || (result.error === "rate_limited" ? "Hit a rate limit mid-task " + emoji() + "" : "Task finished " + emoji() + "");
   // Same rule as the direct path: never store a raw silence sentinel as her own
@@ -829,6 +829,14 @@ function sendBgResult(channel, history, taskKey, result) {
   }
 
   console.log("[ai] Background task " + taskKey + " completed (" + finalText.length + " chars)");
+
+  // Silent task run (postOutput=false): history is updated, but NOTHING is sent
+  // to the channel. People get a ping for every message even if it is deleted
+  // a second later, so a silent job must never touch the channel at all.
+  if (silent) {
+    console.log("[ai] Background task " + taskKey + ": silent task run, not posting");
+    return Promise.resolve();
+  }
 
   if (isSilenceReply(finalText)) {
     if (finalText.trim()) console.log("[ai] Background task " + taskKey + ": silence sentinel, not posting");
@@ -990,7 +998,10 @@ async function replyContextFor(message) {
   return "";
 }
 
-export async function handleMessage(content, authorId, channel, author, message, attachments = []) {
+export async function handleMessage(content, authorId, channel, author, message, attachments = [], opts = {}) {
+  // silent: scheduled/silent task run - suppress the "Working..." progress message
+  // AND the auto-post of the final result. Posting then deleting still pings.
+  const silentRun = !!(opts && opts.silent);
   if (message) {
     const target = await followUpTarget(channel.id, authorId, author.displayName || author.username, content);
     if (target && await absorbFollowUp(target, content, author, message, attachments)) {
@@ -1000,14 +1011,14 @@ export async function handleMessage(content, authorId, channel, author, message,
   }
   const flight = { channelId: channel.id, authorId, who: author.displayName || author.username, trust: getTrustLevel(authorId), chat: !!message, request: content, group: [], anchor: null, inbox: [], open: true, handedOff: false, abort: null };
   try {
-    return await runTurn(flight, content, authorId, channel, author, message, attachments);
+    return await runTurn(flight, content, authorId, channel, author, message, attachments, silentRun);
   } finally {
     // Handed to background work, it stays open for follow-ups until that work ends.
     if (!flight.handedOff) closeFlight(flight);
   }
 }
 
-async function runTurn(flight, content, authorId, channel, author, message, attachments) {
+async function runTurn(flight, content, authorId, channel, author, message, attachments, silentRun = false) {
   await ensureHistoryLoaded(channel.id);
 
   const client = await getClient();
@@ -1066,12 +1077,12 @@ async function runTurn(flight, content, authorId, channel, author, message, atta
 
     flight.handedOff = true;
     startBgWork(async () => {
-      var pMsg = await channel.send("" + emoji() + " **Working...**").catch(() => null);
+      var pMsg = silentRun ? null : await channel.send("" + emoji() + " **Working...**").catch(() => null);
       try {
         const result = await runToolLoop(client, frozenMessages, cachedTools, systemBlocks, model, channel, { channelId: channel.id, taskKey, flight }, pMsg);
         unregisterBackgroundTask(channel.id, taskKey);
         if (pMsg) pMsg.delete().catch(function() {});
-        await sendBgResult(channel, history, taskKey, result);
+        await sendBgResult(channel, history, taskKey, result, silentRun);
       } catch (err) {
         unregisterBackgroundTask(channel.id, taskKey);
         if (pMsg) pMsg.delete().catch(function() {});
@@ -1219,7 +1230,7 @@ async function runTurn(flight, content, authorId, channel, author, message, atta
 
   flight.handedOff = true;
   startBgWork(async () => {
-    var pMsg = await channel.send("" + emoji() + " **Working...**").catch(() => null);
+    var pMsg = silentRun ? null : await channel.send("" + emoji() + " **Working...**").catch(() => null);
     const firstToolResults = [];
     for (const toolCall of toolBlocks) {
       console.log("[ai] Tool call: " + toolCall.name + "(" + JSON.stringify(toolCall.input).substring(0, 200) + ")");
@@ -1237,7 +1248,7 @@ async function runTurn(flight, content, authorId, channel, author, message, atta
       const result = await runToolLoop(client, frozenMessages, cachedTools, systemBlocks, model, channel, { channelId: channel.id, taskKey, flight }, pMsg);
       unregisterBackgroundTask(channel.id, taskKey);
       if (pMsg) pMsg.delete().catch(function() {});
-      await sendBgResult(channel, history, taskKey, result);
+      await sendBgResult(channel, history, taskKey, result, silentRun);
     } catch (err) {
       unregisterBackgroundTask(channel.id, taskKey);
       if (pMsg) pMsg.delete().catch(function() {});

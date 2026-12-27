@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Chat archive, silent tasks, persistent browser
+- **Chat archive** (`archive.enabled` in `config.json`, off by default, needs
+  Node 22.13+): keeps every message the bot sees in `data/archive.sqlite` and
+  adds the `search_chat_archive` tool. `scripts/archive-backfill.mjs` fills in
+  the history.
+- Tasks with "post output" off never touch the channel, not even with a
+  "Working..." message.
+- **Camoufox** can keep a profile on disk and use a proxy and a fixed
+  fingerprint. All options are empty by default. The installer also fixes a
+  Playwright 1.60 crash on page errors without a location.
+
 ### Skills + Memories
 - **Skills** — reusable, on-demand instruction packs. A skill is a folder
   `AIROUTER_HOME/skills/<slug>/SKILL.md` with `name:`/`description:` frontmatter.

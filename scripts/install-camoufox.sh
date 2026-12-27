@@ -40,6 +40,19 @@ echo "Installing camoufox (pip)…"
 # browser build rejects ("... not described in this scheme"). camoufox doesn't pin
 # it, so without this the newest Playwright gets pulled in and every fetch fails.
 "$VENV/bin/pip" install --quiet "playwright<1.61" || { echo "pin playwright failed" >&2; exit 1; }
+# Playwright 1.60 crashes when a page error arrives without a location, which the
+# Camoufox build can send. Guard that read.
+"$VENV/bin/python" - <<'PY' || { echo "playwright patch failed" >&2; exit 1; }
+import pathlib, playwright
+for f in pathlib.Path(playwright.__file__).parent.glob("driver/package/lib/**/*.js"):
+    s = f.read_text(encoding="utf-8")
+    n = s
+    for k, d in (("url", '""'), ("lineNumber", "0"), ("columnNumber", "0")):
+        n = n.replace("pageError.location." + k, "(pageError.location?." + k + " ?? " + d + ")")
+    if n != s:
+        f.write_text(n, encoding="utf-8")
+        print("PLAYWRIGHT_PATCH: " + f.name)
+PY
 
 # 3) Download the patched Firefox binary (~500MB).
 echo "Fetching the Camoufox browser binary (~500MB, this can take a few minutes)…"

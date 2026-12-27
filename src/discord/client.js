@@ -7,6 +7,7 @@ import { handleMessage } from "../ai/agent.js";
 import { setupPresenceWatcher, setupJoinWatcher } from "./presence.js";
 import { markResponded, hasResponded } from "../tools/responded-cache.js";
 import { getThreadToAgent, injectThreadMessage, sanitizeForDiscord } from "./subagent.js";
+import { archiveMessage } from "./archive.js";
 import { isSilenceReply } from "../util/silence.js";
 
 let discordClient = null;
@@ -163,6 +164,12 @@ export function createDiscordClient() {
   });
 
   client.on("messageCreate", async (message) => {
+    // Permanent archive FIRST, before every early return: we want our own
+    // replies, other bots, and messages we deliberately ignore. The live
+    // history window is only the last config.ai.maxHistoryPerChannel turns;
+    // this is the copy that never gets trimmed.
+    archiveMessage(message, client.user.id);
+
     if (message.author.id === client.user.id) return;
     if (message.author.bot && !config.discord.people[message.author.id]) return;
     // Ignore Discord SYSTEM messages (pins, joins, boosts, etc.) — they carry no

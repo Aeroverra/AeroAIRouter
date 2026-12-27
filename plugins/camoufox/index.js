@@ -17,7 +17,7 @@ export const meta = {
 };
 
 export const enabledByDefault = true;
-export const defaults = { headless: true, waitMs: 3500, maxLength: 20000 };
+export const defaults = { headless: true, waitMs: 3500, maxLength: 20000, profileDir: "", proxy: "", geoip: "", locale: "", os: "", ua: "", screen: "", fpSeed: "" };
 export const ui = "camoufox-setup"; // custom install/setup panel (see src/ui/client/plugins.jsx)
 export const configSchema = []; // handled by the custom panel; defaults above apply
 
@@ -68,6 +68,20 @@ export function mcp(ctx) {
       CAMOUFOX_HEADLESS: cfg.headless === false ? "0" : "1",
       CAMOUFOX_WAIT_MS: String(cfg.waitMs || 3500),
       CAMOUFOX_MAXLEN: String(cfg.maxLength || 20000),
+      // Persistent on-disk Firefox profile => logins survive restarts.
+      CAMOUFOX_PROFILE_DIR: String(cfg.profileDir || process.env.CAMOUFOX_PROFILE_DIR || ""),
+      // Egress proxy, e.g. "http://host:port" or "socks5://host:port".
+      CAMOUFOX_PROXY: String(cfg.proxy || process.env.CAMOUFOX_PROXY || ""),
+      // "1"/"0" — derive locale+timezone from the exit IP (defaults on when proxied).
+      CAMOUFOX_GEOIP: String(cfg.geoip || process.env.CAMOUFOX_GEOIP || ""),
+      // Pin the fingerprint locale (geoip otherwise picks any locale of the exit country).
+      CAMOUFOX_LOCALE: String(cfg.locale || process.env.CAMOUFOX_LOCALE || ""),
+      // Fingerprint PIN — keep the device identical across launches, otherwise
+      // BrowserForge rolls a new UA/platform/screen every single launch.
+      CAMOUFOX_OS: String(cfg.os || process.env.CAMOUFOX_OS || ""),
+      CAMOUFOX_UA: String(cfg.ua || process.env.CAMOUFOX_UA || ""),
+      CAMOUFOX_SCREEN: String(cfg.screen || process.env.CAMOUFOX_SCREEN || ""),
+      CAMOUFOX_FP_SEED: String(cfg.fpSeed || process.env.CAMOUFOX_FP_SEED || ""),
       PATH: process.env.PATH,
       HOME: process.env.HOME || home,
     },
