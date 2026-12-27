@@ -29,8 +29,9 @@ esac
 
 # Resolve latest version if not pinned.
 if [ -z "$VERSION" ]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep -m1 '"tag_name"' | sed -E 's/.*"v?([^"]+)".*/\1/')"
+  # Read the whole answer first: grep -m1 on the pipe makes curl fail under pipefail.
+  LATEST="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")"
+  VERSION="$(grep -m1 '"tag_name"' <<<"$LATEST" | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/')"
 fi
 [ -n "$VERSION" ] || { echo "Could not determine gogcli version" >&2; exit 1; }
 
