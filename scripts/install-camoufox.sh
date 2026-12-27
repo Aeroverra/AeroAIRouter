@@ -7,6 +7,7 @@
 #
 # Env:
 #   AIROUTER_HOME   install root (default ~/.aeroairouter); venv -> $AIROUTER_HOME/camoufox-venv
+#   CAMOUFOX_VERSION   default 0.4.11, the version the plugin is tested with
 set -uo pipefail
 
 HOME_DIR="${AIROUTER_HOME:-$HOME/.aeroairouter}"
@@ -35,7 +36,7 @@ fi
 python3 -m venv "$VENV" || { echo "venv creation failed" >&2; exit 1; }
 "$VENV/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 || true
 echo "Installing camoufox (pip)…"
-"$VENV/bin/pip" install --quiet -U "camoufox[geoip]" || { echo "pip install camoufox failed" >&2; exit 1; }
+"$VENV/bin/pip" install --quiet -U "camoufox[geoip]==${CAMOUFOX_VERSION:-0.4.11}" || { echo "pip install camoufox failed" >&2; exit 1; }
 # Pin Playwright < 1.61: newer versions send a viewport.isMobile field the Camoufox
 # browser build rejects ("... not described in this scheme"). camoufox doesn't pin
 # it, so without this the newest Playwright gets pulled in and every fetch fails.
